@@ -463,6 +463,135 @@ else:
         "요일별 하루 평균 대여 건수를 기준으로 한 결과입니다."
     )
 
+    # --------------------------------------------------------
+    # 4-1. 월별 × 요일별 평균 대여량
+    # 각 월 안에서 해당 요일에 관측된 날짜들의 하루 평균을 계산
+    # --------------------------------------------------------
+    st.subheader("4-1. 월별로 살펴본 요일별 평균 대여량")
+    st.write(
+        "각 월마다 월요일부터 일요일까지 하루 평균 대여 건수를 비교합니다. "
+        "색이 밝을수록 해당 월·요일의 하루 평균 대여량이 많습니다. "
+        "월별로 가장 높은 요일도 함께 표시합니다."
+    )
+
+    monthly_weekday = (
+        weekday_bike.assign(월=weekday_bike["대여일자"].dt.month)
+        .groupby(["월", "요일번호", "요일"], as_index=False)
+        .agg(
+            관측일수=("대여건수", "count"),
+            월별_요일평균=("대여건수", "mean"),
+            월별_요일총계=("대여건수", "sum"),
+        )
+        .sort_values(["월", "요일번호"])
+        .reset_index(drop=True)
+    )
+
+    monthly_pivot = monthly_weekday.pivot(
+        index="월", columns="요일", values="월별_요일평균"
+    ).reindex(index=range(1, 7), columns=weekday_names)
+
+    heatmap_fig = go.Figure(data=go.Heatmap(
+        z=monthly_pivot.to_numpy(dtype=float),
+        x=weekday_names,
+        y=[f"{m}월" for m in range(1, 7)],
+        colorscale="YlOrRd",
+        colorbar=dict(title="하루 평균<br>대여 건수", tickformat=","),
+        text=np.round(monthly_pivot.to_numpy(dtype=float)).astype(int),
+        texttemplate="%{text:,}",
+        hovertemplate="%{y} · %{x}<br>하루 평균 대여: %{z:,.0f}건<extra></extra>",
+        xgap=3,
+        ygap=3,
+    ))
+    heatmap_fig.update_layout(
+        template="plotly_white",
+        title="월별·요일별 하루 평균 공공자전거 대여 건수",
+        xaxis_title="요일",
+        yaxis_title="월",
+        height=430,
+        margin=dict(t=75, b=45, l=55, r=35),
+    )
+    st.plotly_chart(heatmap_fig, use_container_width=True)
+
+    # 각 월에서 평균 대여량이 가장 큰 요일 추출
+    monthly_winners = (
+        monthly_weekday.loc[
+            monthly_weekday.groupby("월")["월별_요일평균"].idxmax()
+        ][["월", "요일", "월별_요일평균", "관측일수"]]
+        .sort_values("월")
+        .reset_index(drop=True)
+        .rename(columns={
+            "월": "월", "요일": "가장 많이 대여한 요일",
+            "월별_요일평균": "해당 요일 하루 평균 대여 건수",
+            "관측일수": "관측일수",
+        })
+    )
+    st.markdown("**월별 1위 요일**")
+    st.dataframe(
+        monthly_winners.style.format({"해당 요일 하루 평균 대여 건수": "{:,.0f}"}),
+        use_container_width=True,
+        hide_index=True,
+    )
+
+    # --------------------------------------------------------
+    # 4-2. 일별 원자료를 요일별 색으로 구분
+    # --------------------------------------------------------
+    st.subheader("4-2. 일별 대여량을 요일별로 살펴보기")
+    st.write(
+        "점 하나가 하루의 실제 대여 건수입니다. 점의 색으로 요일을 구분해 "
+        "어떤 요일에 대여량이 높거나 낮은지 날짜 흐름 속에서 확인할 수 있습니다."
+    )
+
+    weekday_palette = [
+        "#4472C4", "#70AD47", "#A5A5A5", "#8064A2",
+        "#ED7D31", "#00A6A6", "#C00000"
+    ]
+    daily_weekday_fig = go.Figure()
+    for day_number, day_name in enumerate(weekday_names):
+        day_data = weekday_bike[weekday_bike["요일번호"] == day_number]
+        daily_weekday_fig.add_trace(go.Scatter(
+            x=day_data["대여일자"],
+            y=day_data["대여건수"],
+            mode="markers",
+            name=day_name,
+            marker=dict(size=8, color=weekday_palette[day_number], opacity=0.8),
+            customdata=np.column_stack([
+                day_data["요일"], day_data["대여일자"].dt.month
+            ]),
+            hovertemplate=(
+                "날짜: %{x|%Y-%m-%d}<br>요일: %{customdata[0]}"
+                "<br>월: %{customdata[1]}월<br>실제 대여: %{y:,.0f}건<extra></extra>"
+            ),
+        ))
+
+    daily_weekday_fig.update_layout(
+        template="plotly_white",
+        title="날짜별 실제 대여 건수 (요일별 색상 구분)",
+        xaxis_title="날짜",
+        yaxis_title="하루 대여 건수 (건)",
+        height=480,
+        hovermode="closest",
+        legend=dict(orientation="h", y=1.12, title="요일"),
+        margin=dict(t=80, b=50, l=55, r=35),
+    )
+    daily_weekday_fig.update_yaxes(
+        rangemode="tozero", gridcolor="rgba(120, 130, 140, 0.20)", tickformat=","
+    )
+    st.plotly_chart(daily_weekday_fig, use_container_width=True)
+
+    # 일별 원자료 표: 날짜, 요일, 월, 대여 건수
+    daily_result_table = weekday_bike[["대여일자", "요일", "대여건수"]].copy()
+    daily_result_table.insert(1, "월", daily_result_table["대여일자"].dt.month.map(lambda m: f"{m}월"))
+    daily_result_table["대여일자"] = daily_result_table["대여일자"].dt.strftime("%Y-%m-%d")
+    daily_result_table = daily_result_table.rename(columns={
+        "대여일자": "날짜", "대여건수": "하루 대여 건수"
+    })
+    with st.expander("181일 일별 대여 데이터와 요일 확인"):
+        st.dataframe(
+            daily_result_table.style.format({"하루 대여 건수": "{:,.0f}"}),
+            use_container_width=True,
+            hide_index=True,
+        )
+
     # 막대그래프: 요일별 하루 평균 대여 건수
     # 최고 요일만 강조하고 나머지는 차분한 색으로 표현
     bar_colors = [
@@ -583,6 +712,175 @@ else:
         "이 결과는 해당 6개월의 자료에 한정됩니다."
     )
 
+
+# ============================================================
+# 그래프 5: 월별 기온과 월내 주차별 대여량을 함께 분석
+# ============================================================
+st.divider()
+st.header("5. 🌡️ 월별 기온에 따른 주차별 공공자전거 대여량")
+st.write(
+    "일별 대여 자료의 날짜를 월과 월내 주차(1~7일, 8~14일, 15~21일, "
+    "22~28일, 29일~말일)로 나눈 뒤, 해당 월의 평균기온을 연결했습니다. "
+    "각 점은 해당 주차의 하루 평균 대여 건수이며, 월별 기온도 함께 확인할 수 있습니다."
+)
+
+bike_with_weather = bike.merge(
+    weather[["월", "평균기온(°C)", "평균최고기온(°C)", "평균최저기온(°C)"]],
+    on="월", how="left", validate="many_to_one"
+)
+bike_with_weather["월내 주차"] = ((bike_with_weather["대여일자"].dt.day - 1) // 7 + 1).astype(int)
+bike_with_weather["요일번호"] = bike_with_weather["대여일자"].dt.dayofweek
+bike_with_weather["요일"] = bike_with_weather["요일번호"].map(dict(enumerate(weekday_names)))
+
+weekly_monthly = (
+    bike_with_weather.groupby(["월", "월내 주차"], as_index=False)
+    .agg(
+        평균기온=("평균기온(°C)", "first"),
+        주간_하루평균대여=("대여건수", "mean"),
+        주간_총대여=("대여건수", "sum"),
+        관측일수=("대여건수", "count"),
+    )
+    .sort_values(["월", "월내 주차"])
+)
+
+weekly_fig = go.Figure()
+month_colors = ["#4472C4", "#ED7D31", "#70AD47", "#8064A2", "#17A2B8", "#C0504D"]
+for month_num in range(1, 7):
+    part = weekly_monthly[weekly_monthly["월"] == month_num]
+    if not part.empty:
+        weekly_fig.add_trace(go.Scatter(
+            x=part["월내 주차"], y=part["주간_하루평균대여"],
+            mode="lines+markers", name=f"{month_num}월",
+            line=dict(width=2.5, color=month_colors[month_num - 1]),
+            marker=dict(size=9),
+            customdata=np.column_stack([part["평균기온"], part["주간_총대여"], part["관측일수"]]),
+            hovertemplate=(
+                f"{month_num}월 %{x}주차<br>월평균기온: %{{customdata[0]:.1f}}℃"
+                "<br>주차의 하루 평균 대여: %{y:,.0f}건"
+                "<br>주차 총대여: %{customdata[1]:,.0f}건"
+                "<br>관측일수: %{customdata[2]:.0f}일<extra></extra>"
+            ),
+        ))
+weekly_fig.update_layout(
+    template="plotly_white", title="월별·월내 주차별 하루 평균 대여 건수",
+    xaxis_title="월내 주차 (1주차=1~7일, 2주차=8~14일 등)",
+    yaxis_title="하루 평균 대여 건수 (건)", height=490,
+    hovermode="closest", legend=dict(orientation="h", y=1.14),
+    margin=dict(t=80, b=65),
+)
+weekly_fig.update_xaxes(tickmode="array", tickvals=[1, 2, 3, 4, 5], ticktext=["1주차", "2주차", "3주차", "4주차", "5주차"])
+weekly_fig.update_yaxes(rangemode="tozero", tickformat=",")
+st.plotly_chart(weekly_fig, use_container_width=True)
+
+weekly_winners = weekly_monthly.loc[
+    weekly_monthly.groupby("월")["주간_하루평균대여"].idxmax()
+].copy()
+weekly_winners = weekly_winners.rename(columns={
+    "월": "월", "월내 주차": "대여량이 가장 많았던 주차",
+    "평균기온": "해당 월 평균기온(℃)",
+    "주간_하루평균대여": "해당 주차 하루 평균 대여(건)",
+    "주간_총대여": "해당 주차 총대여(건)", "관측일수": "관측일수"
+})[["월", "해당 월 평균기온(℃)", "대여량이 가장 많았던 주차", "해당 주차 하루 평균 대여(건)", "해당 주차 총대여(건)", "관측일수"]]
+st.markdown("**월별 대여량이 가장 많았던 주차 (하루 평균 기준)**")
+st.dataframe(
+    weekly_winners.style.format({
+        "해당 월 평균기온(℃)": "{:.1f}",
+        "해당 주차 하루 평균 대여(건)": "{:,.0f}",
+        "해당 주차 총대여(건)": "{:,.0f}",
+    }), use_container_width=True, hide_index=True
+)
+
+# ============================================================
+# 그래프 6: 월별 기온과 요일별 대여량 결합
+# ============================================================
+st.divider()
+st.header("6. ☀️ 기온과 요일을 함께 살펴본 대여량")
+st.write(
+    "기온 자료는 월별 평균만 제공되므로, 일별 자료의 각 날짜에는 해당 월의 평균기온을 연결했습니다. "
+    "따라서 아래 일별 점은 '그날의 실제 기온'이 아니라 '그 달의 평균기온'을 나타냅니다. "
+    "정확한 일별 기온 효과로 오해하지 않도록 회귀선은 6개 월별 평균값으로만 계산합니다."
+)
+
+# 월별 평균 대여량과 월별 평균기온 6개를 이용한 올바른 월 단위 회귀
+monthly_relation = monthly[["월", "평균기온(°C)", "월평균_일대여건수"]].dropna().copy()
+if len(monthly_relation) >= 2:
+    mx = monthly_relation["평균기온(°C)"].to_numpy(dtype=float)
+    my = monthly_relation["월평균_일대여건수"].to_numpy(dtype=float)
+    month_model, month_fit, month_slope, month_intercept, month_r2 = fit_linear_regression(mx, my)
+    smooth_x = np.linspace(mx.min(), mx.max(), 100)
+    smooth_y = month_model.predict(smooth_x.reshape(-1, 1))
+
+    daily_temp_fig = go.Figure()
+    for day_number, day_name in enumerate(weekday_names):
+        part = bike_with_weather[bike_with_weather["요일번호"] == day_number]
+        daily_temp_fig.add_trace(go.Scatter(
+            x=part["평균기온(°C)"], y=part["대여건수"],
+            mode="markers", name=day_name,
+            marker=dict(size=7, opacity=0.62, color=weekday_palette[day_number]),
+            customdata=np.column_stack([
+                part["대여일자"].dt.strftime("%Y-%m-%d"),
+                part["월"], part["요일"]
+            ]),
+            hovertemplate=(
+                "날짜: %{customdata[0]}<br>월: %{customdata[1]}월"
+                "<br>요일: %{customdata[2]}<br>해당 월 평균기온: %{x:.1f}℃"
+                "<br>일별 대여 건수: %{y:,.0f}건<extra></extra>"
+            ),
+        ))
+    daily_temp_fig.add_trace(go.Scatter(
+        x=smooth_x, y=smooth_y, mode="lines", name="월별 평균값 회귀선",
+        line=dict(color="#D62728", width=4, dash="dash"),
+        hovertemplate="월별 회귀 예측: %{y:,.0f}건<extra></extra>"
+    ))
+    daily_temp_fig.add_trace(go.Scatter(
+        x=monthly_relation["평균기온(°C)"],
+        y=monthly_relation["월평균_일대여건수"],
+        mode="markers+text", name="월별 평균 대여량",
+        text=monthly_relation["월"].astype(str) + "월 평균",
+        textposition="top center",
+        marker=dict(size=14, color="#111111", symbol="diamond", line=dict(color="white", width=1.5)),
+        hovertemplate="%{text}<br>월평균기온: %{x:.1f}℃<br>월평균 하루 대여: %{y:,.0f}건<extra></extra>"
+    ))
+    daily_temp_fig.update_layout(
+        template="plotly_white", title="월평균기온과 일별 대여량 (점 색상은 요일)",
+        xaxis_title="해당 월의 평균기온 (℃)", yaxis_title="일별 대여 건수 (건)",
+        height=590, hovermode="closest",
+        legend=dict(orientation="h", y=1.15), margin=dict(t=90, b=60),
+    )
+    daily_temp_fig.update_yaxes(rangemode="tozero", tickformat=",")
+    st.plotly_chart(daily_temp_fig, use_container_width=True)
+    st.markdown("**월별 평균값 6개로 계산한 선형회귀 결과**")
+    add_regression_metrics(month_slope, month_intercept, month_r2, "건/℃")
+    st.caption(
+        f"회귀식: 월평균 하루 대여 건수 = {month_slope:,.2f} × 월평균기온 + ({month_intercept:,.2f}) | "
+        f"R² = {month_r2:.3f}. 회귀 계산에는 일별 점 181개가 아니라 월별 평균점 6개만 사용했습니다."
+    )
+
+# 월별 요일별 평균 대여량에 월평균기온을 붙여 결과표로 제공
+monthly_weekday_with_temp = monthly_weekday.merge(
+    weather[["월", "평균기온(°C)"]], on="월", how="left", validate="many_to_one"
+)
+monthly_weekday_with_temp = monthly_weekday_with_temp.rename(columns={
+    "월별_요일평균": "요일별 하루 평균 대여(건)",
+    "월별_요일총계": "요일별 총대여(건)",
+    "평균기온(°C)": "해당 월 평균기온(℃)"
+})
+st.subheader("월별 기온과 요일별 대여량 통합표")
+st.dataframe(
+    monthly_weekday_with_temp[["월", "요일", "해당 월 평균기온(℃)", "관측일수", "요일별 하루 평균 대여(건)", "요일별 총대여(건)"]]
+    .style.format({
+        "해당 월 평균기온(℃)": "{:.1f}",
+        "요일별 하루 평균 대여(건)": "{:,.0f}",
+        "요일별 총대여(건)": "{:,.0f}",
+    }),
+    use_container_width=True, hide_index=True
+)
+
+st.info(
+    "자료의 한계: 기온 파일은 월별 자료 6개뿐이므로, 월별 평균기온을 일별 관측치에 연결해도 "
+    "각 날짜의 실제 기온이 되는 것은 아닙니다. 일별 기온과 요일별 대여량의 정확한 관계를 분석하려면 "
+    "2026년 1~6월의 일별 평균기온 자료가 추가로 필요합니다."
+)
 
 st.divider()
 st.subheader("분석할 때 기억할 점")
