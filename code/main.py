@@ -413,6 +413,177 @@ st.dataframe(
     }), use_container_width=True, hide_index=True
 )
 
+
+# ============================================================
+# 그래프 4: 요일별 공공자전거 대여량 비교 (프로젝트 핵심 결과)
+# ============================================================
+st.header("4. 📅 일주일 중 공공자전거를 가장 많이 대여하는 요일")
+st.write(
+    "2026년 1월 1일부터 6월 30일까지의 일별 대여 건수 181개를 "
+    "요일별로 묶어 비교합니다. 요일마다 관측된 날짜 수가 조금 다르므로, "
+    "공정한 비교를 위해 총대여 건수보다 '하루 평균 대여 건수'를 기준으로 순위를 정합니다."
+)
+
+# 월요일=0 ... 일요일=6으로 요일 분류
+weekday_names = ["월요일", "화요일", "수요일", "목요일", "금요일", "토요일", "일요일"]
+weekday_bike = bike[["대여일자", "대여건수"]].copy()
+weekday_bike["요일번호"] = weekday_bike["대여일자"].dt.dayofweek
+weekday_bike["요일"] = weekday_bike["요일번호"].map(dict(enumerate(weekday_names)))
+
+weekday_stats = (
+    weekday_bike.groupby(["요일번호", "요일"], as_index=False)
+    .agg(
+        관측일수=("대여건수", "count"),
+        총대여건수=("대여건수", "sum"),
+        평균대여건수=("대여건수", "mean"),
+        중앙값=("대여건수", "median"),
+        표준편차=("대여건수", "std"),
+    )
+    .sort_values("요일번호")
+    .reset_index(drop=True)
+)
+
+if len(weekday_stats) != 7 or weekday_stats["관측일수"].sum() != len(bike):
+    st.error("요일별 집계에 문제가 있습니다. 일별 데이터의 날짜와 대여 건수를 확인해 주세요.")
+else:
+    # 하루 평균 대여 건수가 가장 높은 요일을 결과로 선정
+    top_weekday = weekday_stats.loc[weekday_stats["평균대여건수"].idxmax()]
+    top_name = str(top_weekday["요일"])
+    top_average = float(top_weekday["평균대여건수"])
+    top_days = int(top_weekday["관측일수"])
+
+    result_col1, result_col2, result_col3 = st.columns(3)
+    result_col1.metric("가장 많이 대여한 요일", top_name)
+    result_col2.metric("해당 요일 하루 평균", f"{top_average:,.0f}건")
+    result_col3.metric("관측된 날짜 수", f"{top_days}일")
+
+    st.success(
+        f"분석 결과, 2026년 1~6월에는 **{top_name}**의 하루 평균 대여 건수가 "
+        f"가장 많았습니다. 평균 **{top_average:,.0f}건**으로, "
+        "요일별 하루 평균 대여 건수를 기준으로 한 결과입니다."
+    )
+
+    # 막대그래프: 요일별 하루 평균 대여 건수
+    # 최고 요일만 강조하고 나머지는 차분한 색으로 표현
+    bar_colors = [
+        "#F28E2B" if day == top_name else "#6C9BCF"
+        for day in weekday_stats["요일"]
+    ]
+
+    weekday_fig = go.Figure()
+    weekday_fig.add_trace(go.Bar(
+        x=weekday_stats["요일"],
+        y=weekday_stats["평균대여건수"],
+        marker=dict(
+            color=bar_colors,
+            line=dict(color="rgba(30, 45, 60, 0.25)", width=1)
+        ),
+        text=weekday_stats["평균대여건수"].map(lambda value: f"{value:,.0f}건"),
+        textposition="outside",
+        cliponaxis=False,
+        customdata=np.column_stack([
+            weekday_stats["관측일수"],
+            weekday_stats["총대여건수"],
+            weekday_stats["중앙값"]
+        ]),
+        hovertemplate=(
+            "%{x}<br>"
+            "하루 평균 대여: %{y:,.0f}건<br>"
+            "관측일수: %{customdata[0]:.0f}일<br>"
+            "총 대여: %{customdata[1]:,.0f}건<br>"
+            "중앙값: %{customdata[2]:,.0f}건"
+            "<extra></extra>"
+        ),
+        name="하루 평균 대여 건수"
+    ))
+    weekday_fig.update_layout(
+        template="plotly_white",
+        title="요일별 하루 평균 공공자전거 대여 건수",
+        xaxis_title="요일",
+        yaxis_title="하루 평균 대여 건수 (건)",
+        height=490,
+        showlegend=False,
+        margin=dict(t=85, b=55, l=55, r=35),
+        font=dict(size=14),
+    )
+    weekday_fig.update_yaxes(
+        rangemode="tozero",
+        gridcolor="rgba(120, 130, 140, 0.20)",
+        ticksuffix="건",
+    )
+    st.plotly_chart(weekday_fig, use_container_width=True)
+
+    # 상자그림: 평균만으로는 보이지 않는 요일별 일일 변동 폭 확인
+    st.subheader("요일별 대여 건수 분포")
+    st.write(
+        "막대그래프는 요일별 평균을 비교하고, 아래 상자그림은 같은 요일 안에서도 "
+        "날짜에 따라 대여 건수가 얼마나 달라지는지 보여줍니다."
+    )
+    box_fig = go.Figure()
+    for day_number, day_name in enumerate(weekday_names):
+        day_values = weekday_bike.loc[
+            weekday_bike["요일번호"] == day_number, "대여건수"
+        ]
+        box_fig.add_trace(go.Box(
+            y=day_values,
+            name=day_name,
+            boxpoints="outliers",
+            marker=dict(size=4),
+            line=dict(width=1.5),
+            boxmean=True,
+            hovertemplate=f"{day_name}<br>대여 건수: " + "%{y:,.0f}건<extra></extra>",
+        ))
+    box_fig.update_layout(
+        template="plotly_white",
+        title="요일별 일일 대여 건수 분포 (상자그림)",
+        xaxis_title="요일",
+        yaxis_title="일일 대여 건수 (건)",
+        height=470,
+        showlegend=False,
+        margin=dict(t=70, b=55, l=55, r=35),
+    )
+    box_fig.update_yaxes(
+        gridcolor="rgba(120, 130, 140, 0.20)",
+        tickformat=",",
+    )
+    st.plotly_chart(box_fig, use_container_width=True)
+
+    # 결과표: 관측일수 차이를 함께 공개해 해석 가능하게 함
+    weekday_table = weekday_stats[[
+        "요일", "관측일수", "총대여건수", "평균대여건수", "중앙값", "표준편차"
+    ]].copy()
+    weekday_table = weekday_table.rename(columns={
+        "요일": "요일",
+        "관측일수": "관측일수",
+        "총대여건수": "총 대여 건수",
+        "평균대여건수": "하루 평균 대여 건수",
+        "중앙값": "하루 대여 건수 중앙값",
+        "표준편차": "대여 건수 표준편차",
+    })
+    weekday_table = weekday_table.sort_values(
+        "하루 평균 대여 건수", ascending=False
+    ).reset_index(drop=True)
+    weekday_table.insert(0, "평균 기준 순위", range(1, len(weekday_table) + 1))
+
+    st.subheader("요일별 대여 건수 순위")
+    st.dataframe(
+        weekday_table.style.format({
+            "총 대여 건수": "{:,.0f}",
+            "하루 평균 대여 건수": "{:,.0f}",
+            "하루 대여 건수 중앙값": "{:,.0f}",
+            "대여 건수 표준편차": "{:,.0f}",
+        }),
+        use_container_width=True,
+        hide_index=True,
+    )
+
+    st.caption(
+        "분석 기준: 요일별 하루 평균 대여 건수. 2026년 1월 1일~6월 30일의 "
+        "181일 자료를 사용했으며, 요일별 관측일수 차이를 고려해 평균으로 비교했습니다. "
+        "이 결과는 해당 6개월의 자료에 한정됩니다."
+    )
+
+
 st.divider()
 st.subheader("분석할 때 기억할 점")
 st.markdown(
